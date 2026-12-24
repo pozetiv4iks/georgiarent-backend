@@ -1,0 +1,8 @@
+node_modules
+/data
+.vercel
+.env
+.env.*
+!.env.example
+*.session
+.DS_Store

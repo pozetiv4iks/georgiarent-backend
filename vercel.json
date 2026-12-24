@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run check",
+  "outputDirectory": "public",
+  "regions": ["fra1"],
+  "functions": { "api/index.ts": { "maxDuration": 300 } },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "schedules": { "tick": { "schedule": "*/15 * * * *", "path": "/api/cron/tick" } }
+}

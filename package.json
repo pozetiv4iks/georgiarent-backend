@@ -1,0 +1,35 @@
+{
+  "name": "georgiarent-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "tsx watch server/index.ts",
+    "start": "tsx server/index.ts",
+    "demo": "DEMO=1 tsx server/index.ts",
+    "tg:login": "tsx server/tg-login.ts",
+    "check": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@electric-sql/pglite": "0.6.4",
+    "@hono/node-server": "^2.2.0",
+    "@vercel/blob": "3.0.1",
+    "@vercel/functions": "4.0.8",
+    "grammy": "^1.48.0",
+    "hono": "^5.0.5",
+    "pg": "8.23.1",
+    "teleproto": "1.237.0",
+    "tsx": "^4.23.16",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2"
+  }
+}
