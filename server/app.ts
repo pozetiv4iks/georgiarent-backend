@@ -7,7 +7,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import { INTENTS, PLATFORMS, TARGET_KINDS, type Me, type Platform, type TargetKind } from "../shared/types.ts";
 import type { Update } from "grammy/types";
-import { newToken, safeEqual, verifyInitData, type User } from "./auth.ts";
+import { hasAccess, isOwner, newToken, safeEqual, verifyInitData, type User } from "./auth.ts";
 import { background } from "./background.ts";
 import { ensureWebhook, handleUpdate, webhookSecret } from "./bot.ts";
 import { config } from "./config.ts";
@@ -83,7 +83,7 @@ app.post("/api/ingest", bodyLimit({ maxSize: 256 * 1024 }), async (c) => {
 app.post("/api/login", async (c) => {
   const { token } = await body(c, z.object({ token: z.string().max(100) }));
   const user = await db.useLogin(token);
-  if (!user || !config.adminIds.has(user.id)) throw new HTTPException(401, { message: "Ссылка уже использована или истекла. Отправьте боту /login ещё раз." });
+  if (!user || !(await hasAccess(user))) throw new HTTPException(401, { message: "Ссылка уже использована или истекла. Отправьте боту /login ещё раз." });
   const session = newToken();
   await db.saveToken("sessions", session, user.id, user.name, TTL);
   setCookie(c, COOKIE, session, { httpOnly: true, sameSite: "Lax", secure: config.publicUrl.startsWith("https://"), path: "/", maxAge: TTL / 1000 });
@@ -100,8 +100,8 @@ async function currentUser(c: Context): Promise<User | null> {
     const token = getCookie(c, COOKIE);
     if (token) user = await db.getSession(token);
   }
-  // Проверяем список при каждом запросе: убранный из ADMIN_IDS теряет доступ сразу.
-  return user && config.adminIds.has(user.id) ? user : null;
+  // Проверяем список при каждом запросе: убранный из списка теряет доступ сразу.
+  return user && (await hasAccess(user)) ? user : null;
 }
 const api = new Hono<Env>();
 api.use(async (c, next) => {
@@ -114,7 +114,7 @@ api.use(async (c, next) => {
 api.get("/me", async (c) => {
   const [settings, stats, cities] = await Promise.all([db.getSettings(), db.stats(), db.cities()]);
   return c.json({
-    name: c.get("user").name, demo: config.demo, settings, stats, cities,
+    name: c.get("user").name, owner: config.demo || isOwner(c.get("user").id), demo: config.demo, settings, stats, cities,
     connections: {
       bot: !!config.botToken, telegramAccount: accountReady(), viber: !!config.viberToken, facebook: !!(config.fbPageId && config.fbPageToken),
       instagram: !!(config.igUserId && config.igToken), ai: !!config.aiKey, ingest: !!config.ingestToken, publicUrl: config.publicUrl.startsWith("https://"),
@@ -178,6 +178,24 @@ api.patch("/sources/:id", async (c) => {
   return c.json({ ok: true });
 });
 api.delete("/sources/:id", async (c) => { await db.deleteSource(idOf(c)); return c.json({ ok: true }); });
+
+const members = new Hono<Env>();
+members.use(async (c, next) => {
+  if (!config.demo && !isOwner(c.get("user").id)) throw new HTTPException(403, { message: "Доступом управляет только владелец" });
+  await next();
+});
+members.get("/", async (c) => c.json(await db.listMembers()));
+members.post("/", async (c) => {
+  const { who } = await body(c, z.object({ who: z.string().trim().max(100) }));
+  const s = who.replace(/^(?:https?:\/\/)?t\.me\//i, "").replace(/^@/, "").replace(/\/$/, "");
+  const userId = /^[1-9]\d{4,14}$/.test(s) ? Number(s) : null;
+  if (!userId && !/^[a-z]\w{3,31}$/i.test(s)) throw new HTTPException(400, { message: "Введите @username или числовой ID" });
+  if (userId && isOwner(userId)) throw new HTTPException(409, { message: "Это владелец, у него уже есть доступ" });
+  if (!(await db.addMember({ userId, username: userId ? null : s.toLowerCase() }))) throw new HTTPException(409, { message: "Этот человек уже в списке" });
+  return c.json(await db.listMembers());
+});
+members.delete("/:id", async (c) => { await db.removeMember(idOf(c)); return c.json(await db.listMembers()); });
+api.route("/members", members);
 
 const KIND_PLATFORM: Partial<Record<TargetKind, Platform>> = {
   telegram_bot: "telegram", telegram_account: "telegram", viber_channel: "viber", facebook_page: "facebook", instagram: "instagram",

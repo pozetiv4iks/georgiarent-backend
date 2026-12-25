@@ -107,8 +107,11 @@ export interface Connections {
   publicUrl: boolean;
 }
 
+/** Кому владелец открыл доступ. userId пуст, пока добавленный по @имени не зашёл. */
+export interface Member { id: number; userId: number | null; username: string | null; name: string | null }
 export interface Me {
   name: string;
+  owner: boolean;
   demo: boolean;
   settings: Settings;
   connections: Connections;

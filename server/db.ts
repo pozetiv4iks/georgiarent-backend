@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
-  Currency, Delivery, Intent, Listing, ListingDetail, ListingStatus, Parsed, Platform, Post, Settings, Sighting, Source, Target, TargetKind,
+  Currency, Delivery, Intent, Listing, ListingDetail, ListingStatus, Member, Parsed, Platform, Post, Settings, Sighting, Source, Target, TargetKind,
 } from "../shared/types.ts";
 import { INTENTS } from "../shared/types.ts";
 import { sleep } from "./background.ts";
@@ -230,6 +230,28 @@ export const failInterrupted = (olderThan = 10 * 60_000) =>
 // ── Альбомы, которые Telegram присылает отдельными сообщениями ──
 export const stashAlbumItem = (album: string, body: unknown) => query("INSERT INTO album_items (album, body, at) VALUES ($1,$2::jsonb,$3)", [album, JSON.stringify(body), Date.now()]);
 export const takeAlbum = async <T>(album: string) => (await query("DELETE FROM album_items WHERE album = $1 RETURNING body", [album])).map((r) => r.body as T);
+
+// ── Люди с доступом ──────────────────────────────────────────
+const toMember = (r: Row): Member => ({ id: r.id, userId: r.user_id, username: r.username, name: r.name });
+export const listMembers = async () => (await query("SELECT * FROM members ORDER BY id")).map(toMember);
+/** false — такой уже есть */
+export const addMember = async (m: { userId: number | null; username: string | null }) =>
+  (await query("INSERT INTO members (user_id, username, added_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id", [m.userId, m.username, Date.now()])).length > 0;
+export async function removeMember(id: number) {
+  const r = await one("DELETE FROM members WHERE id = $1 RETURNING user_id", [id]);
+  if (r?.user_id) for (const t of ["sessions", "logins"]) await query(`DELETE FROM ${t} WHERE user_id = $1`, [r.user_id]);
+}
+/** Telegram не сообщает ID по имени, поэтому добавленный по @имени закрепляется за своим ID при первом входе. Дальше имя роли не играет. */
+export async function knownMember(u: { id: number; name: string; username?: string }): Promise<boolean> {
+  const seen = () => one("SELECT name FROM members WHERE user_id = $1", [u.id]);
+  let r = await seen();
+  if (!r && u.username) {
+    await query("UPDATE members SET user_id = $1, name = $3 WHERE user_id IS NULL AND username = $2", [u.id, u.username.toLowerCase(), u.name]);
+    r = await seen();
+  }
+  if (r && !r.name) await query("UPDATE members SET name = $2 WHERE user_id = $1", [u.id, u.name]);
+  return !!r;
+}
 
 // ── Вход ─────────────────────────────────────────────────────
 type TokenTable = "sessions" | "logins";

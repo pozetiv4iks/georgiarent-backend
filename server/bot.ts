@@ -1,8 +1,8 @@
 import { Bot, InlineKeyboard, InputFile, InputMediaBuilder } from "grammy";
-import type { Message, Update } from "grammy/types";
+import type { Message, Update, User as TgUser } from "grammy/types";
 import { INTENT, PLATFORM, priceLabel, titleOf } from "../shared/labels.ts";
 import { PLATFORMS, type Listing, type Platform, type Settings } from "../shared/types.ts";
-import { createLogin } from "./auth.ts";
+import { createLogin, everyone, hasAccess } from "./auth.ts";
 import { background, sleep } from "./background.ts";
 import { config } from "./config.ts";
 import { enabledSource, getKv, getSettings, setKv, setPlatform, sha, stashAlbumItem, takeAlbum, toUsd, touchSource, upsertSource } from "./db.ts";
@@ -12,7 +12,7 @@ import { PHOTOS_PER_LISTING, readPhoto, savePhoto } from "./media.ts";
 const bot = config.botToken ? new Bot(config.botToken) : null;
 const https = config.publicUrl.startsWith("https://");
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const isAdmin = (id: number | undefined) => id !== undefined && config.adminIds.has(id);
+const isAdmin = async (u: TgUser | undefined) => !!u && hasAccess({ id: u.id, name: u.first_name, username: u.username });
 
 function card(l: Listing) {
   const facts = [priceLabel(l), l.area ? `${l.area} м²` : null, l.floor ? `этаж ${l.floor}` : null].filter(Boolean).join(" · ");
@@ -32,7 +32,7 @@ export function wanted(l: Listing, s: Settings) {
 }
 async function notify(l: Listing) {
   if (!bot || !wanted(l, await getSettings())) return;
-  for (const id of config.adminIds) {
+  for (const id of await everyone()) {
     const opts = { parse_mode: "HTML" as const, reply_markup: buttons(l) };
     try {
       if (l.photos[0]) await bot.api.sendPhoto(id, new InputFile(await readPhoto(l.photos[0]), l.photos[0]), { ...opts, caption: card(l) });
@@ -139,7 +139,7 @@ if (bot) {
     const { chat, new_chat_member, from } = ctx.myChatMember;
     const joined = ["member", "administrator"].includes(new_chat_member.status);
     // Включаем слежение, только если бота добавил управляющий: иначе ленту сможет засорить кто угодно.
-    if (joined && chat.type !== "private" && isAdmin(from.id)) await upsertSource("telegram", String(chat.id), chat.title, true);
+    if (joined && chat.type !== "private" && await isAdmin(from)) await upsertSource("telegram", String(chat.id), chat.title, true);
   });
   bot.chatType(["group", "supergroup", "channel"]).on(["message", "channel_post"], async (ctx) => {
     if (await enabledSource("telegram", String(ctx.chat.id))) background("Группа", async () => fromGroup(await wholeAlbum(ctx.msg)));
@@ -147,12 +147,12 @@ if (bot) {
 
   const dm = bot.chatType("private");
   dm.command("start", async (ctx) => {
-    if (!isAdmin(ctx.from.id)) return void await ctx.reply(`Доступ только для управляющих. Ваш ID: ${ctx.from.id}. Добавьте его в переменную ADMIN_IDS на сервере и перезапустите его.`);
+    if (!(await isAdmin(ctx.from))) return void await ctx.reply(`Доступ только для управляющих. Ваш ID: ${ctx.from.id}. Отправьте его владельцу: он добавит вас в приложении, в разделе «Настройки → Доступ».`);
     await ctx.reply(
       "Слежу за группами и присылаю новые объявления.\n\nПерешлите или вставьте сюда объявление из WhatsApp, Viber, Facebook или Instagram, и я добавлю его в базу.\n\n/login — вход на сайт с компьютера",
       https ? { reply_markup: new InlineKeyboard().webApp("Открыть приложение", config.publicUrl) } : {});
   });
-  const admin = dm.filter((ctx) => isAdmin(ctx.from?.id));
+  const admin = dm.filter((ctx) => isAdmin(ctx.from));
   admin.command("login", async (ctx) => {
     const token = await createLogin({ id: ctx.from.id, name: ctx.from.first_name });
     await ctx.reply(`Ссылка для входа, действует 10 минут и один раз:\n${config.publicUrl || "http://localhost:5173"}/#login=${token}`, { link_preview_options: { is_disabled: true } });

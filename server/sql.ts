@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
 CREATE TABLE IF NOT EXISTS kv (key text PRIMARY KEY, value jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (hash text PRIMARY KEY, user_id float8 NOT NULL, name text NOT NULL, expires float8 NOT NULL);
 CREATE TABLE IF NOT EXISTS logins (hash text PRIMARY KEY, user_id float8 NOT NULL, name text NOT NULL, expires float8 NOT NULL);
+CREATE TABLE IF NOT EXISTS members (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id float8 UNIQUE, username text UNIQUE, name text, added_at float8 NOT NULL);
 CREATE TABLE IF NOT EXISTS album_items (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, album text NOT NULL, body jsonb NOT NULL, at float8 NOT NULL);
 CREATE TABLE IF NOT EXISTS leases (name text PRIMARY KEY, owner text NOT NULL, until float8 NOT NULL);
 `;

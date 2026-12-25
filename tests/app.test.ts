@@ -14,8 +14,8 @@ const db = await import("../server/db.ts");
 const { webhookSecret } = await import("../server/bot.ts");
 const { groupAlbums } = await import("../server/telegram.ts");
 
-function initData(id: number, date = Math.floor(Date.now() / 1000)) {
-  const p: Record<string, string> = { auth_date: String(date), user: JSON.stringify({ id, first_name: "Тест" }) };
+function initData(id: number, date = Math.floor(Date.now() / 1000), username?: string) {
+  const p: Record<string, string> = { auth_date: String(date), user: JSON.stringify({ id, first_name: "Тест", username }) };
   const secret = createHmac("sha256", "WebAppData").update("1:test").digest();
   const hash = createHmac("sha256", secret).update(Object.entries(p).map(([k, v]) => `${k}=${v}`).sort().join("\n")).digest("hex");
   return new URLSearchParams({ ...p, hash }).toString();
@@ -115,4 +115,29 @@ test("блокировка, счётчик и альбомы", async () => {
   assert.deepEqual([await db.takeQuota("q", 2), await db.takeQuota("q", 2), await db.takeQuota("q", 2)], [true, true, false]);
   const m = (id: number, date: number, g?: string) => ({ id, date, groupedId: g ?? null });
   assert.deepEqual(groupAlbums([m(3, 1, "a"), m(1, 1), m(2, 1, "a"), m(4, 99, "b")], 100_000).map((x) => x.map((y) => y.id)), [[1], [2, 3]]);
+});
+test("доступ: по имени и ID, только владелец управляет, удаление действует сразу", async () => {
+  const as = (id: number, name?: string) => (path: string, method = "GET", body?: unknown) => call(path, method, body, `tma ${initData(id, undefined, name)}`);
+  const add = (who: string) => call("/api/members", "POST", { who });
+  assert.equal((await as(501, "Nino_R")("/api/me")).status, 401);
+  assert.equal((await add("https://t.me/nino_r")).status, 200);
+  assert.equal((await add("@NINO_R")).status, 409);
+  assert.equal((await add("60001")).status, 200);
+  for (const bad of ["ab", "@a b c d", "42x", ""]) assert.equal((await add(bad)).status, 400);
+  assert.equal((await as(501, "Nino_R")("/api/me")).json.owner, false);
+  // Имя освободилось и досталось другому: доступ остаётся за первым ID
+  assert.equal((await as(502, "nino_r")("/api/me")).status, 401);
+  assert.equal((await as(501, "new_name")("/api/me")).status, 200);
+  assert.equal((await as(60001)("/api/listings")).status, 200);
+  assert.equal((await as(501)("/api/members")).status, 403);
+  assert.equal((await as(501)("/api/members", "POST", { who: "@friend" })).status, 403);
+  const token = await createLogin({ id: 501, name: "Нино" });
+  const cookie = (await call("/api/login", "POST", { token }, "")).headers.get("set-cookie")!.split(";")[0]!;
+  const site = () => app.request("/api/me", { headers: { Cookie: cookie } });
+  assert.equal((await site()).status, 200);
+  const list = (await call("/api/members")).json;
+  assert.deepEqual(list.map((m: any) => [m.userId, m.username, m.name]), [[501, "nino_r", "Тест"], [60001, null, "Тест"]]);
+  assert.equal((await call(`/api/members/${list[0].id}`, "DELETE")).json.length, 1);
+  assert.equal((await as(501, "nino_r")("/api/me")).status, 401);
+  assert.equal((await site()).status, 401);
 });
